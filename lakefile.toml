@@ -1,0 +1,10 @@
+name = "HOS"
+version = "0.1.0"
+defaultTargets = ["hos"]
+
+[[lean_lib]]
+name = "HOS"
+
+[[lean_exe]]
+name = "hos"
+root = "Main"
