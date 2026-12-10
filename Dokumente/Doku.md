@@ -1,11 +1,11 @@
 # Rot-Schwarz-Bäume in Lean 4: Implementierung und Korrektheitsbeweis
 
 
-Dokumentation zur Seminararbeit. Alle Code-Snippets stammen aus `RS-Tree.lean`, die Zeilenangaben beziehen sich auf dieselbe.
+Dokumentation zur Seminararbeit. Alle Code-Snippets stammen aus `RB-Tree.lean`, die Zeilenangaben beziehen sich auf dieselbe.
 
 > **Aufgabe:** "Als Projekt sollen Red-Black-Trees in Lean realisiert werden (Okasaki’s functional red-black trees) und bewiesen werden, dass die Implementierung korrekt ist und dass der Baum immer logarithmische Höhe hat."
 
-**Ergebnis:** Alles ist in `RS-Tree.lean` umgesetzt und bewiesen. Die Datei kompiliert mit Lean 4.36.0 ohne Fehler und Warnungen, enthält keine Platzhalter  "`sorry`" und braucht kein Mathlib. Die Hauptsätze hängen nur von den Standardaxiomen `propext*` aka. "propositional extensionality" und `Quot.sound**` ab (`#print axioms`, Zeilen 735–738). Zusätzlich prüfen 21 Laufzeittests die Implementierung (Abschnitt 7); sie ergänzen die Beweise, ersetzen sie aber nicht.
+**Ergebnis:** Alles ist in `RB-Tree.lean` umgesetzt und bewiesen. Die Datei kompiliert mit Lean 4.36.0 ohne Fehler und Warnungen, enthält keine Platzhalter  "`sorry`" und braucht kein Mathlib. Die Hauptsätze hängen nur von den Standardaxiomen `propext*` aka. "propositional extensionality" und `Quot.sound**` ab (`#print axioms`, Zeilen 735–738). Zusätzlich prüfen 21 Laufzeittests die Implementierung (Abschnitt 7); sie ergänzen die Beweise, ersetzen sie aber nicht.
 
 *Propext legt fest, dass zwei logisch äquivalente Propositionen tatsächlich gleich sind.
 
@@ -14,7 +14,7 @@ Dokumentation zur Seminararbeit. Alle Code-Snippets stammen aus `RS-Tree.lean`, 
 => Quotienten-Typ = Typkonstruktor, der Elemente anhand einer Äquivalenzrelation zu gemeinsamen Äquivalenzklassen zusammenfasst. Beispiel: Unterteilt alle nat. Zahlen anhand der Relation "hinterlässt bei Division mit 2 den gleichen Rest" in 2 Äquivalenzklassen, gerade und ungerade.
 
 ```bash
-lake env lean .\HOS\RS-Tree.lean     # keine Fehlermeldung = alle Beweise vom Kernel akzeptiert
+lake env lean .\HOS\RB-Tree.lean     # keine Fehlermeldung = alle Beweise vom Kernel akzeptiert
 ```
 
 ## Inhalt
