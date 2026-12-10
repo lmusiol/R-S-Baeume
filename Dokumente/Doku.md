@@ -1,15 +1,20 @@
 # Rot-Schwarz-Bäume in Lean 4: Implementierung und Korrektheitsbeweis
 
-Kleiner check - läufts wieder?
 
-Dokumentation zur Seminararbeit. Alle Code-Auszüge sind wörtlich aus `RS-Tree.lean` übernommen, die Zeilenangaben beziehen sich auf diese Datei.
+Dokumentation zur Seminararbeit. Alle Code-Snippets stammen aus `RS-Tree.lean`, die Zeilenangaben beziehen sich auf dieselbe.
 
-> **Aufgabe:** Red-Black-Trees in Lean realisieren (Okasakis funktionale Rot-Schwarz-Bäume) und beweisen, dass die Implementierung korrekt ist und dass der Baum immer logarithmische Höhe hat.
+> **Aufgabe:** "Als Projekt sollen Red-Black-Trees in Lean realisiert werden (Okasaki’s functional red-black trees) und bewiesen werden, dass die Implementierung korrekt ist und dass der Baum immer logarithmische Höhe hat."
 
-**Ergebnis:** Alles ist in `RS-Tree.lean` umgesetzt und bewiesen. Die Datei kompiliert mit Lean 4.36.0 ohne Fehler und Warnungen, enthält kein `sorry` und braucht kein Mathlib. Die Hauptsätze hängen nur von den Standardaxiomen `propext` und `Quot.sound` ab (`#print axioms`, Zeilen 487–491).
+**Ergebnis:** Alles ist in `RS-Tree.lean` umgesetzt und bewiesen. Die Datei kompiliert mit Lean 4.36.0 ohne Fehler und Warnungen, enthält keine Platzhalter  "`sorry`" und braucht kein Mathlib. Die Hauptsätze hängen nur von den Standardaxiomen `propext*` aka. "propositional extensionality" und `Quot.sound**` ab (`#print axioms`, Zeilen 725–729).
+
+*Propext legt fest, dass zwei logisch äquivalente Propositionen tatsächlich gleich sind.
+
+**Quot.sound sorgt dafür, dass verwandte Elemente im Quotienten-Typ tatsächlich als gleich gelten. Andernfalls wäre Quot bloß ein Wrapper der ursprünglichen Elemente.
+
+=> Quotienten-Typ = Typkonstruktor, der Elemente anhand einer Äquivalenzrelation zu gemeinsamen Äquivalenzklassen zusammenfasst. Beispiel: Unterteilt alle nat. Zahlen anhand der Relation "hinterlässt bei Division mit 2 den gleichen Rest" in 2 Äquivalenzklassen, gerade und ungerade.
 
 ```bash
-lean RS-Tree.lean     # keine Fehlermeldung = alle Beweise vom Kernel akzeptiert
+lean .\HOS\RS-Tree.lean     # keine Fehlermeldung = alle Beweise vom Kernel akzeptiert
 ```
 
 ## Inhalt
@@ -22,7 +27,7 @@ lean RS-Tree.lean     # keine Fehlermeldung = alle Beweise vom Kernel akzeptiert
 6. Die Beweise
 7. Hinweise und Grenzen
 8. Lean-Taktiken im Kurzglossar
-9. Literatur
+9. Quellen
 
 ---
 
@@ -569,7 +574,7 @@ Wer die Beweise im Code mitlesen möchte, findet hier die wichtigsten Befehle.
 
 ---
 
-## 9. Literatur
+## 9. Quellen
 
 - Chris Okasaki: *Red-Black Trees in a Functional Setting*, Journal of Functional Programming 9(4), 1999.
 - Andrew W. Appel: *Efficient Verified Red-Black Trees*, 2011 (Vorbild für die Aufteilung in `NoRR`, `HBal` und „beinahe gültige“ Bäume).

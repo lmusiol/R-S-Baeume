@@ -475,6 +475,7 @@ end Tree
 end RBT
 
 /-! ## 6. Ausprobieren -/
+/-
 open RBT in
 #eval (Tree.ofList [5, 3, 8, 1, 4, 7, 9, 2, 6]).toList
 open RBT in
@@ -483,6 +484,243 @@ open RBT in
 #eval (Tree.ofList (List.range 100000)).height   -- ≤ 2·log₂(100001) ≈ 33
 open RBT in
 #eval Tree.member 42 (Tree.ofList (List.range 100))
+-/
+/-! ## 6. (KI-generierte) Tests
+
+Drei Werkzeuge:
+  * `render`: zeichnet einen Baum als Text (um 90° gedreht, Wurzel links,
+    rechtes Kind oben, linkes unten; `B` = schwarz, `R` = rot).
+  * Bool-Prüfer: `isRBb`, `heightOk`, `ascending` prüfen die Invarianten zur Laufzeit.
+  * `runTests`: gibt pro Test eine Zeile ✓/✗ aus und wirft bei Fehlschlag einen Fehler. -/
+
+namespace RBT.Tree
+
+variable {α : Type}
+
+/-! ### Darstellung -/
+
+/-- Wert mit Farbe, z. B. `4B` oder `3R`. -/
+def showNode [ToString α] (c : Color) (v : α) : String :=
+  toString v ++ (match c with | Color.red => "R" | Color.black => "B")
+
+def renderAux [ToString α] : String → Tree α → List String
+  | _, leaf => []
+  | ind, node c l v r =>
+      renderAux (ind ++ "    ") r ++ [ind ++ showNode c v] ++ renderAux (ind ++ "    ") l
+
+/-- Baum als mehrzeiliger Text. -/
+def render [ToString α] (t : Tree α) : String :=
+  match renderAux "" t with
+  | [] => "(leer)"
+  | ls => "\n".intercalate ls
+
+/-! ### Laufzeit-Prüfer (Bool-Versionen der Invarianten) -/
+
+/-- `some b`, falls alle Pfade Schwarzhöhe `b` haben und kein Rot-Rot vorkommt, sonst `none`. -/
+def checkRB : Tree α → Option Nat
+  | leaf => some 0
+  | node c l _ r =>
+      match checkRB l, checkRB r with
+      | some hl, some hr =>
+          if hl = hr then
+            match c with
+            | Color.black => some (hl + 1)
+            | Color.red   => if isBlack l && isBlack r then some hl else none
+          else none
+      | _, _ => none
+
+/-- Wurzel schwarz, kein Rot-Rot, gleiche Schwarzhöhe. -/
+def isRBb (t : Tree α) : Bool := isBlack t && (checkRB t).isSome
+
+/-- Höhenschranke aus Abschnitt 5: `height ≤ 2·log₂(n+1)`. -/
+def heightOk (t : Tree α) : Bool :=
+  decide (t.height ≤ 2 * Nat.log2 (t.size + 1))
+
+section Tests
+variable [StrictOrder α]
+
+/-- Liste streng aufsteigend? -/
+def ascending : List α → Bool
+  | a :: b :: rest => decide (a < b) && ascending (b :: rest)
+  | _ => true
+
+end Tests
+
+/-! ### Hilfsfunktionen für Testdaten -/
+
+instance : StrictOrder Int where
+  lt_irrefl a := by omega
+  lt_trans h1 h2 := by omega
+  lt_trichotomy a b := by omega
+  decLt := inferInstance
+
+def ofNats (xs : List Nat) : Tree Nat := Tree.ofList xs
+
+/-- Alle Permutationen (fügt `x` an jeder Stelle jeder Permutation des Rests ein). -/
+def perms : List Nat → List (List Nat)
+  | [] => [[]]
+  | x :: xs =>
+      (perms xs).flatMap fun p =>
+        (List.range (p.length + 1)).map fun i => p.take i ++ x :: p.drop i
+
+/-- Deterministische Pseudozufallszahlen (LCG), Werte in 0..999. -/
+def pseudoRandom : Nat → Nat → List Nat
+  | 0, _ => []
+  | n + 1, s =>
+      let s' := (s * 1103515245 + 12345) % 2147483648
+      (s' / 65536 % 1000) :: pseudoRandom n s'
+
+/-- Duplikate entfernen (Reihenfolge egal, nur für den Vergleich). -/
+def dedup (xs : List Nat) : List Nat :=
+  xs.foldl (fun acc x => if acc.contains x then acc else acc ++ [x]) []
+
+/-! ### Testfälle -/
+
+/-- Alle Einfügereihenfolgen von 0..n-1: gültiger RB-Baum, Inorder sortiert, Höhe ok. -/
+def testPermutations (n : Nat) : Bool :=
+  (perms (List.range n)).all fun p =>
+    let t := ofNats p
+    isRBb t && t.toList == List.range n && heightOk t
+
+/-- Aufsteigende und absteigende Eingabe der Größe `n`. -/
+def testLarge (n : Nat) : Bool :=
+  let up   := ofNats (List.range n)
+  let down := ofNats ((List.range n).reverse)
+  isRBb up && isRBb down && heightOk up && heightOk down &&
+  up.toList == List.range n && down.toList == List.range n
+
+/-- Pseudozufällige Eingabe (mit Duplikaten): Inhalt, Größe, Mitgliedschaft. -/
+def testRandom (seed : Nat) : Bool :=
+  let xs := pseudoRandom 300 seed
+  let t  := ofNats xs
+  isRBb t && heightOk t && ascending t.toList &&
+  t.size == (dedup xs).length &&
+  xs.all (fun x => Tree.member x t) &&
+  (List.range 20).all (fun i => !Tree.member (1000 + i) t)
+
+/-- Invarianten nach *jedem* einzelnen Einfügen, nicht nur am Ende. -/
+def invariantsEveryStep (xs : List Nat) : Bool :=
+  (xs.foldl (fun (acc : Tree Nat × Bool) x =>
+      let t' := Tree.insert x acc.1
+      (t', acc.2 && isRBb t')) (Tree.empty, true)).2
+
+def runTests (tests : List (String × Bool)) : IO Unit := do
+  let mut bad := 0
+  for (name, ok) in tests do
+    let mark := if ok then "✓" else "✗"
+    IO.println s!"  {mark} {name}"
+    if !ok then bad := bad + 1
+  if bad > 0 then
+    throw (IO.userError s!"{bad} Test(s) fehlgeschlagen")
+  IO.println s!"Alle {tests.length} Tests bestanden."
+
+/-! ### Ausgabe: so sehen die Bäume aus -/
+#eval IO.println ""
+#eval IO.println "HINWEIS: Die Rot-Schwarz-Bäume sind um 90° gekippt!"
+#eval IO.println ""
+#eval IO.println "-------------------------------"
+#eval IO.println ""
+#eval IO.println "1,2,3 -> alle schwarz"
+#eval IO.println ""
+#eval IO.println (render (ofNats [1, 2, 3]))
+#eval IO.println ""
+#eval IO.println "-------------------------------"
+#eval IO.println ""
+#eval IO.println "2,1,3 -> zwei rote Kinder"
+#eval IO.println ""
+#eval IO.println (render (ofNats [2, 1, 3]))          -- zwei rote Kinder
+#eval IO.println ""
+#eval IO.println "-------------------------------"
+#eval IO.println ""
+#eval IO.println "1,2,3,4 -> 4 hängt rot unten"
+#eval IO.println ""
+#eval IO.println (render (ofNats [1, 2, 3, 4]))       -- 4 hängt rot unter
+#eval IO.println ""
+#eval IO.println "-------------------------------"
+#eval IO.println ""
+#eval IO.println "Baum mit Zahlen 0-12"
+#eval IO.println ""
+#eval IO.println (render (ofNats (List.range 12)))
+#eval IO.println ""
+#eval IO.println "-------------------------------"
+#eval IO.println ""
+
+
+/-! ### Tests -/
+
+#eval runTests [
+  -- feste Beispiele (erwartete Form als Text)
+  ("leerer Baum",
+    render (Tree.empty : Tree Nat) == "(leer)"),
+  ("Einzelknoten ist schwarz",
+    render (ofNats [42]) == "42B"),
+  ("[1,2,3] wird rotiert, Wurzel 2",
+    render (ofNats [1, 2, 3]) == "    3B\n2B\n    1B"),
+  ("[3,2,1] ergibt dieselbe Form",
+    render (ofNats [3, 2, 1]) == "    3B\n2B\n    1B"),
+  ("[2,1,3] bleibt mit roten Kindern",
+    render (ofNats [2, 1, 3]) == "    3R\n2B\n    1R"),
+  ("[1,2,3,4] hängt 4 rot an",
+    render (ofNats [1, 2, 3, 4]) == "        4R\n    3B\n2B\n    1B"),
+
+  -- Inhalt
+  ("Inorder von [5,3,8,1,4,7,9,2,6] ist 1..9",
+    (ofNats [5, 3, 8, 1, 4, 7, 9, 2, 6]).toList == List.range' 1 9),
+  ("Duplikate werden ignoriert",
+    (ofNats [3, 3, 3, 1, 1, 2, 2]).toList == [1, 2, 3]),
+  ("100× derselbe Wert ergibt Größe 1",
+    (ofNats (List.replicate 100 7)).size == 1),
+  ("negative Zahlen (Int)",
+    (Tree.ofList ([-3, 5, -1, 0, 2, -8] : List Int)).toList == [-8, -3, -1, 0, 2, 5]),
+
+  -- member
+  ("member: gerade Zahlen drin, ungerade nicht",
+    let t := ofNats ((List.range 50).map (· * 2))
+    (List.range 50).all (fun i => Tree.member (2 * i) t && !Tree.member (2 * i + 1) t)),
+  ("member im leeren Baum",
+    !Tree.member 1 (Tree.empty : Tree Nat)),
+
+  -- Persistenz: altes Objekt bleibt unverändert
+  ("insert verändert den alten Baum nicht",
+    let t := ofNats [1, 2, 3]
+    let t' := Tree.insert 4 t
+    t.size == 3 && t'.size == 4 && !Tree.member 4 t && Tree.member 4 t'),
+
+  -- Invarianten
+  ("alle Permutationen von 0..n-1, n ≤ 7 (5914 Eingaben)",
+    (List.range 8).all testPermutations),
+  ("sortiert/absteigend, Größen bis 5000",
+    [0, 1, 2, 3, 10, 100, 1000, 5000].all testLarge),
+  ("20 pseudozufällige Eingaben à 300 Werte",
+    (List.range 20).all fun s => testRandom (s + 1)),
+  ("Invarianten nach jedem Einfügeschritt (2000 Werte)",
+    invariantsEveryStep (pseudoRandom 2000 99)),
+
+  -- Sanity-Check der Prüfer: kaputte Bäume müssen erkannt werden
+  ("Prüfer erkennt Rot-Rot",
+    !isRBb (node Color.black leaf 1
+        (node Color.red leaf 2 (node Color.red leaf 3 leaf)) : Tree Nat)),
+  ("Prüfer erkennt ungleiche Schwarzhöhe",
+    !isRBb (node Color.black (node Color.black leaf 1 leaf) 2 leaf : Tree Nat)),
+  ("Prüfer erkennt rote Wurzel",
+    !isRBb (node Color.red leaf 1 leaf : Tree Nat)),
+  ("Prüfer erkennt unsortierten Baum",
+    !ascending (node Color.black leaf 2 (node Color.red leaf 1 leaf) : Tree Nat).toList)
+]
+
+#eval IO.println ""
+
+-- Höhe gegen bewiesene Schranke für wachsende, sortierte Eingaben.
+#eval show IO Unit from do
+  for n in [1, 10, 100, 1000, 10000, 100000] do
+    let t := ofNats (List.range n)
+    IO.println s!"n = {n}: Höhe {t.height}, Schranke {2 * Nat.log2 (n + 1)}"
+
+end RBT.Tree
+
+#eval IO.println ""
+
+
 
 /-! ## 7. Welche Axiome stecken in den Beweisen? -/
 #print axioms RBT.Tree.isRB_insert
