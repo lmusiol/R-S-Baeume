@@ -6,10 +6,12 @@ Nur Kern-Lean (kein Mathlib nötig). Getestet mit Lean 4.36.0.
 Aufbau
   1. Ordnung auf den Schlüsseln
   2. Datentypen und Operationen (Programm)
-  3. Invarianten (Spezifikation)
-  4. Korrektheit der Operationen (Ordnung / Mengensemantik)
+  3. Korrektheit der Operationen (Ordnung / Mengensemantik)
+  4. Invarianten (Spezifikation)
   5. Erhalt der Rot-Schwarz-Invarianten
   6. Logarithmische Höhe
+  7. Tests
+  8. Ausgabe der Axiome
 -/
 
 namespace RBT
@@ -77,11 +79,15 @@ variable [StrictOrder α]
 
 /-- Rekursives Einfügen; Ergebnis hat ggf. eine rote Wurzel mit rotem Kind. -/
 def ins (x : α) : Tree α → Tree α
-  | leaf => node red leaf x leaf
-  | node c l y r =>
-      if x < y then balance c (ins x l) y r
-      else if y < x then balance c l y (ins x r)
-      else node c l y r
+  | leaf => node red leaf x leaf  --erstellt rote node mit übergebenem x & zwei leeren blättern aka. leaf
+  | node c l y r =>               --sonst: Baum via c l y r übergebenen Baum zerlegen
+      -- color
+      --   left
+      --     value y
+      --       right
+      if x < y then balance c (ins x l) y r -- x kleiner -> im linken teilbaum inserten & Farbe des aktiven Knoten ggfs. ausbalancieren
+      else if y < x then balance c l y (ins x r) --
+      else node c l y r -- baum unverändert zurückgeben
 
 /-- Wurzel schwarz färben. -/
 def blacken : Tree α → Tree α
@@ -448,10 +454,15 @@ theorem height_le (t : Tree α) (hh : HBal t) (hn : NoRR t) :
 /-- **Hauptsatz (Höhenschranke)**: Ein Rot-Schwarz-Baum mit `n` Knoten hat Höhe ≤ 2·log₂(n+1). -/
 theorem height_le_log (t : Tree α) (h : IsRB t) :
     height t ≤ 2 * Nat.log2 (size t + 1) := by
+    --  für jeden Baum t gilt: die höhe von t ist höchstens doppelt so groß wie der log2 (Knotenzahl von t + 1). Bewiesen anhand h1,h2,h3
   have h1 := (height_le t h.hbal h.noRR).2 h.root_black
+  -- weil t ausgeglichen ist, keine RR-Verstöße & ne schwarze Wurzel hat, folgt: height t ≤ 2 * bh t
+  -- .2 holt den 2. Teil des erhaltenen Beweispakets, h.root_black liefert die erwähnte schwarze wurzel
   have h2 := size_ge t h.hbal
+  -- Aus der ausgeglichenen Schwarzhöhe folgt eine untere Schranke für die Knotenzahl.
   have h3 : bh t ≤ Nat.log2 (size t + 1) := (Nat.le_log2 (by omega)).mpr h2
-  omega
+  -- Potenzschranke wird in Logarithmusschranke übersetzt, .mpr h2 => Aus der rechten seite der Äquivalenz - Potenzschranke h2 - wird die linke seite abgeleitet. Omega beweist, das size t + 1 positiv ist.
+  omega -- Omega verbindet h1 und h3 zur höhenschranke, bh t = Schwarzhöhe des Baums t
 
 section Final
 variable [StrictOrder α]
@@ -646,7 +657,7 @@ def runTests (tests : List (String × Bool)) : IO Unit := do
 #eval IO.println ""
 
 
-/-! ### Tests -/
+/-! ### 7. Tests -/
 
 #eval runTests [
   -- feste Beispiele (erwartete Form als Text)
@@ -722,7 +733,7 @@ end RBT.Tree
 
 
 
-/-! ## 7. Welche Axiome stecken in den Beweisen? -/
+/-! ## 8. Welche Axiome stecken in den Beweisen? -/
 #print axioms RBT.Tree.isRB_insert
 #print axioms RBT.Tree.height_le_log
 #print axioms RBT.Tree.member_iff
