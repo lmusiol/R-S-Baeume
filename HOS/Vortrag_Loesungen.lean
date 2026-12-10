@@ -64,7 +64,6 @@ theorem addition_commutativity' (a b : Nat) :
 /-
   Absichtlich falscher Satz:
 -/
-#guard_msgs (error) in
 theorem addition_commutativity_wrong (a b : Nat) :
     a + b = a := by
   omega --wird durch Lean zurückgewiesen -> Demo der Rolle des Kernel-Prüf-Dingsdas
