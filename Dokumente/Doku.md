@@ -1,5 +1,7 @@
 # Rot-Schwarz-Bäume in Lean 4: Implementierung und Korrektheitsbeweis
 
+Kleiner check - läufts wieder?
+
 Dokumentation zur Seminararbeit. Alle Code-Auszüge sind wörtlich aus `RS-Tree.lean` übernommen, die Zeilenangaben beziehen sich auf diese Datei.
 
 > **Aufgabe:** Red-Black-Trees in Lean realisieren (Okasakis funktionale Rot-Schwarz-Bäume) und beweisen, dass die Implementierung korrekt ist und dass der Baum immer logarithmische Höhe hat.
