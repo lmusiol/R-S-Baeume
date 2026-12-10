@@ -1,0 +1,574 @@
+# Rot-Schwarz-Bäume in Lean 4: Implementierung und Korrektheitsbeweis
+
+Dokumentation zur Seminararbeit. Alle Code-Auszüge sind wörtlich aus `RS-Tree.lean` übernommen, die Zeilenangaben beziehen sich auf diese Datei.
+
+> **Aufgabe:** Red-Black-Trees in Lean realisieren (Okasakis funktionale Rot-Schwarz-Bäume) und beweisen, dass die Implementierung korrekt ist und dass der Baum immer logarithmische Höhe hat.
+
+**Ergebnis:** Alles ist in `RS-Tree.lean` umgesetzt und bewiesen. Die Datei kompiliert mit Lean 4.36.0 ohne Fehler und Warnungen, enthält kein `sorry` und braucht kein Mathlib. Die Hauptsätze hängen nur von den Standardaxiomen `propext` und `Quot.sound` ab (`#print axioms`, Zeilen 487–491).
+
+```bash
+lean RS-Tree.lean     # keine Fehlermeldung = alle Beweise vom Kernel akzeptiert
+```
+
+## Inhalt
+
+1. Überblick
+2. Ausgangspunkt und Beweisidee
+3. Mathematische Grundlagen
+4. Das Programm
+5. Die Spezifikation
+6. Die Beweise
+7. Hinweise und Grenzen
+8. Lean-Taktiken im Kurzglossar
+9. Literatur
+
+---
+
+## 1. Überblick
+
+### Aufgabe und Umsetzung
+
+| Teil der Aufgabe | Aussage | Satz (Zeilen) |
+|---|---|---|
+| Implementierung | Okasakis `balance`, `ins`, `insert`, `member` | 65–95 |
+| Korrektheit (Inhalt) | `insert` fügt genau x hinzu | `mem_insert` (194–196) |
+| Korrektheit (Ordnung) | `insert` erhält die Suchbaum-Eigenschaft | `sorted_insert` (190–191) |
+| Korrektheit (Suche) | Für sortierte Bäume gilt `member x t = true ↔ x ∈ t.toList` | `member_iff` (199–233) |
+| Korrektheit (Struktur) | `insert` erhält die Rot-Schwarz-Invarianten | `isRB_insert` (386–388) |
+| Logarithmische Höhe | Höhe ≤ 2·⌊log₂(n+1)⌋ | `height_le_log` (449–454) |
+| Anwendung auf „immer“ | Gilt für jeden per `insert` gebauten Baum | `isRB_ofList`, `height_ofList` (390–396, 464–466) |
+
+### Aufbau der Datei
+
+Maßgeblich sind die Überschriften im Code. Die Liste im Kommentar am Dateianfang (Zeilen 6–12) nennt die Abschnitte 3 und 4 in vertauschter Reihenfolge.
+
+| Abschnitt | Zeilen | Inhalt |
+|---|---|---|
+| 1. Ordnung auf den Schlüsseln | 17–33 | Typklasse `StrictOrder` |
+| 2. Datentypen und Operationen | 35–102 | `Tree`, `balance`, `ins`, `insert`, `member`, `ofList` |
+| 3. Korrektheit: Ordnung und Mengensemantik | 104–235 | `toList_balance`, `mem_ins`, `sorted_insert`, `member_iff` |
+| 4. Rot-Schwarz-Invarianten | 237–406 | Definitionen, Lemmata zu `balance`, `ins_inv`, `isRB_insert` |
+| 5. Logarithmische Höhe | 408–472 | `size_ge`, `height_le`, `height_le_log` |
+| 6./7. Ausprobieren, Axiome | 477–491 | `#eval` und `#print axioms` |
+
+---
+
+## 2. Ausgangspunkt und Beweisidee
+
+### 2.1 Warum die Höhe zählt
+
+Suchen und Einfügen im Suchbaum gehen einmal von der Wurzel nach unten. Ihre Kosten sind also proportional zur **Höhe** des Baums. Ein Baum mit n Knoten kann aber sehr unterschiedlich hoch sein.
+
+### 2.2 Untere Schranke (klassisch)
+
+In einem Binärbaum hat jeder Knoten höchstens 2 Kinder, deshalb liegen auf Ebene i höchstens 2ⁱ Knoten. Bei Höhe h (gezählt in Knoten auf dem längsten Pfad, also Ebenen 0 bis h−1) gilt:
+
+> n ≤ 2⁰ + 2¹ + … + 2ʰ⁻¹ = 2ʰ − 1, also **h ≥ log₂(n+1)**
+
+Kein Binärbaum ist also flacher als logarithmisch. Diese Schranke gilt für jeden Binärbaum und wird in der Lean-Datei nicht formalisiert, da die Aufgabe nur die **obere** Schranke verlangt.
+
+### 2.3 Obere Schranke: das eigentliche Problem
+
+Ein Suchbaum, in den man sortierte Werte einzeln einfügt, entartet zur Liste mit Höhe n. Die obere Schranke gilt nur für Bäume, die jemand ausbalanciert. Vollständig gefüllte Bäume erfüllen sie genau, lassen sich aber nach einem einzelnen Einfügen nicht billig erhalten.
+
+### 2.4 Die Idee der Rot-Schwarz-Bäume
+
+Jeder Knoten bekommt eine Farbe. Drei lokale Regeln (Abschnitt 5) erzwingen eine **ungefähre** Balance. Das Ergebnis lautet
+
+> log₂(n+1) ≤ Höhe ≤ 2·log₂(n+1)
+
+Der längste Pfad ist höchstens doppelt so lang wie der kürzeste.
+
+### 2.5 Beweisplan
+
+Die Beweisführung hat drei Teile, die in Abschnitt 6 ausgeführt werden:
+
+1. **Höhenschranke:** Aus den Invarianten folgt Höhe ≤ 2·⌊log₂(n+1)⌋ (6.1).
+2. **Struktur:** `insert` erhält die Invarianten, sodass jeder per `insert` gebaute Baum die Schranke erfüllt (6.2).
+3. **Ordnung:** `insert` erhält die Suchbaum-Eigenschaft und fügt genau das richtige Element hinzu (6.3).
+
+Teil 1 sagt, was die Invarianten bringen. Teil 2 sagt, dass sie nie verloren gehen. Teil 3 ist von den Farben unabhängig und sichert, dass der Baum als Suchbaum funktioniert.
+
+---
+
+## 3. Mathematische Grundlagen
+
+### 3.1 Strikte Totalordnung auf den Schlüsseln
+
+Die Schlüssel brauchen eine Relation `<` mit vier Eigenschaften (Zeilen 21–25):
+
+```lean
+class StrictOrder (α : Type) extends LT α where
+  lt_irrefl    : ∀ a : α, ¬ a < a
+  lt_trans     : ∀ {a b c : α}, a < b → b < c → a < c
+  lt_trichotomy : ∀ a b : α, a < b ∨ a = b ∨ b < a
+  decLt        : DecidableRel (α := α) (· < ·)
+```
+
+| Eigenschaft | Bedeutung | Wo gebraucht |
+|---|---|---|
+| irreflexiv | kein Schlüssel ist kleiner als er selbst | `member_iff`: schließt Widersprüche in den Fällen x<y und y<x aus |
+| transitiv | a<b und b<c ⇒ a<c | `sorted_node` (lokale ⇔ globale Sortiertheit), `member_iff` |
+| trichotom | je zwei Schlüssel sind kleiner, gleich oder größer | `mem_ins`, `member_iff`: „weder x<y noch y<x“ ⇒ x = y |
+| entscheidbar | `if x < y` ist im Programm auswertbar | `ins`, `member` |
+
+Der Code vergleicht nur mit `<`. Dass „weder x<y noch y<x“ wirklich „gleich“ bedeutet, garantiert erst die Trichotomie. Ein Gegenbeispiel wäre die Teilmengen-Relation: {1} und {2} sind weder in der einen noch in der anderen Richtung Teilmenge und auch nicht gleich. Solche Schlüssel taugen für den Baum nicht.
+
+Für `Nat` gibt es eine Instanz (Zeilen 29–33).
+
+### 3.2 Bäume als induktive Menge und strukturelle Induktion
+
+Ein Baum ist entweder ein Blatt oder ein Knoten aus Farbe, linkem Teilbaum, Wert und rechtem Teilbaum, wobei die Teilbäume wieder Bäume sind. Fast alle Beweise haben deshalb dieselbe Form (das „Dominoprinzip“):
+
+- **Anfang:** Die Aussage gilt für das Blatt.
+- **Schritt:** Gilt sie für den linken und den rechten Teilbaum (die **Induktionsannahme**), dann auch für den Knoten darüber.
+
+In Lean sieht das so aus:
+
+```lean
+induction t with
+| leaf => ...                          -- Anfang
+| node c l y r ihl ihr => ...          -- Schritt, ihl und ihr sind die Induktionsannahmen
+```
+
+`ihl` und `ihr` sind die Aussage, angewandt auf `l` bzw. `r`. Weil ein Knoten zwei Teilbäume hat, gibt es zwei Induktionsannahmen.
+
+### 3.3 Logarithmus und Zweierpotenzen
+
+`Nat.log2 m` ist der abgerundete Logarithmus ⌊log₂ m⌋. Die wichtigste Eigenschaft ist (für m ≠ 0):
+
+> 2ᵇ ≤ m ⇔ b ≤ ⌊log₂ m⌋
+
+Damit kommt man von „der Baum hat mindestens 2ᵇ Knoten“ zu „b ist höchstens logarithmisch groß“ (Lean: `Nat.le_log2`, benutzt in Zeile 453).
+
+### 3.4 Zählargument
+
+Die Beweise zur Höhe sind eine Variante des Arguments aus 2.2: Man zählt, wie viele Knoten ein Baum mindestens hat, wenn er eine bestimmte Höhe erreicht. Dort zählen die Ebenen, hier zählen die **schwarzen Knoten** auf einem Pfad.
+
+---
+
+## 4. Das Programm
+
+### 4.1 Datentypen (Zeilen 37–46)
+
+```lean
+inductive Color where
+  | red | black
+  deriving DecidableEq, Repr
+
+inductive Tree (α : Type) where
+  | leaf : Tree α
+  | node (c : Color) (l : Tree α) (v : α) (r : Tree α) : Tree α
+  deriving Repr
+```
+
+Das Blatt zählt als schwarz. Hilfsfunktionen sind `size` (Anzahl Knoten, Zeilen 52–54), `height` (Zeilen 56–58) und `toList` (Inorder-Liste, Zeilen 61–63).
+
+`height` zählt **Knoten** auf dem längsten Pfad: `height leaf = 0`, ein einzelner Knoten hat Höhe 1.
+
+### 4.2 `balance`: die Rotation (Zeilen 65–73)
+
+```lean
+def balance : Color → Tree α → α → Tree α → Tree α
+  | black, node red (node red a x b) y c, z, d
+  | black, node red a x (node red b y c), z, d
+  | black, a, x, node red (node red b y c) z d
+  | black, a, x, node red b y (node red c z d) =>
+      node red (node black a x b) y (node black c z d)
+  | c, l, v, r => node c l v r
+```
+
+Beim Einfügen kann ein roter Knoten unter einem roten entstehen. `balance` behebt das unter einem schwarzen Knoten. Je nachdem, wo der rote Enkel hängt, gibt es vier Fälle, die alle zum selben Baum umgebaut werden:
+
+```
+Fall 1                 Fall 2                 Fall 3                 Fall 4
+
+      z(S)                   z(S)                   x(S)                   x(S)
+     /    \                 /    \                 /    \                 /    \
+   y(R)    d              x(R)    d              a      z(R)            a      y(R)
+  /    \                 /    \                      /    \                   /    \
+x(R)    c               a      y(R)               y(R)    d                 b      z(R)
+/  \                           /  \               /  \                             /  \
+a   b                         b    c             b    c                           c    d
+
+                 alle vier Fälle ergeben denselben Baum:
+
+                                  y(R)
+                                 /    \
+                              x(S)    z(S)
+                              /  \    /  \
+                             a    b  c    d
+```
+
+In allen vier Fällen bleibt die Reihenfolge a, x, b, y, c, z, d (Inorder) gleich. Greift kein Muster, bleibt der Knoten unverändert (letzte Zeile).
+
+### 4.3 Einfügen und Suchen (Zeilen 78–95)
+
+```lean
+def ins (x : α) : Tree α → Tree α
+  | leaf => node red leaf x leaf
+  | node c l y r =>
+      if x < y then balance c (ins x l) y r
+      else if y < x then balance c l y (ins x r)
+      else node c l y r
+
+def blacken : Tree α → Tree α
+  | leaf => leaf
+  | node _ l v r => node black l v r
+
+def insert (x : α) (t : Tree α) : Tree α := blacken (ins x t)
+
+def member (x : α) : Tree α → Bool
+  | leaf => false
+  | node _ l y r => if x < y then member x l else if y < x then member x r else true
+```
+
+- `ins` fügt x als **roten** Blattknoten ein und ruft auf dem Rückweg `balance` auf. Ist x schon vorhanden, bleibt der Baum unverändert.
+- `insert` färbt danach die Wurzel schwarz.
+- `member` ist die gewöhnliche binäre Suche.
+
+### 4.4 Baum aus einer Liste (Zeilen 99–102)
+
+```lean
+def empty : Tree α := leaf
+
+def ofList [StrictOrder α] (xs : List α) : Tree α :=
+  xs.foldl (fun t x => insert x t) empty
+```
+
+`ofList` fügt die Elemente nacheinander in den leeren Baum ein.
+
+---
+
+## 5. Die Spezifikation
+
+### 5.1 Suchbaum-Eigenschaft (Zeile 117)
+
+```lean
+def Sorted [LT α] (t : Tree α) : Prop := t.toList.Pairwise (· < ·)
+```
+
+Ein Baum ist sortiert, wenn seine Inorder-Liste streng aufsteigend ist. Die klassische lokale Form („links alles kleiner, rechts alles größer“) beweist `sorted_node` (Zeilen 123–134).
+
+### 5.2 Rot-Schwarz-Invarianten (Zeilen 248–277)
+
+```lean
+def isBlack : Tree α → Bool
+  | node red .. => false
+  | _ => true
+
+def NoRR : Tree α → Prop
+  | leaf => True
+  | node red l _ r => isBlack l = true ∧ isBlack r = true ∧ NoRR l ∧ NoRR r
+  | node black l _ r => NoRR l ∧ NoRR r
+
+def Near : Tree α → Prop
+  | leaf => True
+  | node _ l _ r => NoRR l ∧ NoRR r
+
+def bh : Tree α → Nat
+  | leaf => 0
+  | node red l _ _ => bh l
+  | node black l _ _ => bh l + 1
+
+def HBal : Tree α → Prop
+  | leaf => True
+  | node _ l _ r => HBal l ∧ HBal r ∧ bh l = bh r
+
+structure IsRB (t : Tree α) : Prop where
+  root_black : isBlack t = true
+  noRR : NoRR t
+  hbal : HBal t
+```
+
+Ein Baum ist ein Rot-Schwarz-Baum (`IsRB`), wenn drei Invarianten gelten:
+
+| Invariante | Bedeutung | Zweck |
+|---|---|---|
+| `root_black` | Die Wurzel ist schwarz | Normierung, macht die Höhenschranke 2b statt 2b+1 |
+| `NoRR` | Kein roter Knoten hat ein rotes Kind | begrenzt die Höhe durch die Schwarzhöhe: Höhe ≤ 2b |
+| `HBal` | Alle Pfade zu Blättern haben gleich viele schwarze Knoten | die schwarzen Knoten bilden ein vollständiges „Skelett“: n+1 ≥ 2ᵇ |
+
+Die **Schwarzhöhe** `bh t` ist die Anzahl schwarzer Knoten auf einem Pfad zum Blatt. Das Blatt zählt 0. `HBal` verlangt in jedem Knoten gleiche Werte links und rechts, deshalb genügt es, den linken Pfad zu zählen.
+
+**Beispiele.** Der Baum `ofList [1, 2, 3, 4, 5, 6, 7]` ist komplett schwarz (Zeile 481) und erfüllt alle drei Regeln. Er hat `bh = 3` und `size = 7`, also 2³ = 8 = size + 1. Die Schranke aus `size_ge` ist hier genau erreicht. Zwei Bäume, die jeweils eine Regel verletzen:
+
+```
+ verletzt NoRR              verletzt HBal
+     3(S)                       2(S)
+     /                         /    \
+   2(R)                      1(S)    Blatt
+   /                         Pfad links: 2 schwarze Knoten
+ 1(R)  ← rot unter rot       Pfad rechts: 1 schwarzer Knoten
+```
+
+### 5.3 Der Zwischenzustand `Near`
+
+Während `ins` läuft, darf `NoRR` kurz verletzt sein, aber nur an der Wurzel des gerade bearbeiteten Teilbaums. Das beschreibt `Near`: Beide Kinder sind in Ordnung, die Wurzel selbst nicht unbedingt. `balance` oder spätestens `blacken` stellt danach alles wieder her:
+
+```
+gültiger Baum ──ins──▶ Near-Baum ──balance (unterwegs) / blacken (am Ende)──▶ gültiger Baum (IsRB)
+```
+
+### 5.4 Zwei unabhängige Eigenschaften
+
+| | Rot-Schwarz-Invarianten (`IsRB`) | Suchbaum-Eigenschaft (`Sorted`) |
+|---|---|---|
+| Beschreibt | Form und Balance (Farben) | Ordnung der Schlüssel |
+| Sichert | logarithmische Höhe (Effizienz) | Suche findet richtig, Inhalt stimmt (Korrektheit) |
+| Wird bewiesen durch | `isRB_insert` | `sorted_insert` |
+
+Ein Baum kann sortiert, aber unbalanciert sein (eine entartete Liste), oder balanciert, aber unsortiert. Erst beide zusammen ergeben einen funktionierenden Suchbaum mit garantierter Effizienz.
+
+---
+
+## 6. Die Beweise
+
+### 6.1 Teil 1: Aus den Invarianten folgt die Höhenschranke
+
+Sei n = `size t` und b = `bh t`. Das Ergebnis folgt aus drei Schritten.
+
+#### Lemma A (Mindestgröße), Zeilen 416–426
+
+```lean
+theorem size_ge (t : Tree α) (h : HBal t) : 2 ^ bh t ≤ size t + 1 := by
+  induction t with
+  | leaf => simp [bh, size]
+  | node c l v r ihl ihr =>
+    obtain ⟨hl, hr, heq⟩ := h
+    have h1 := ihl hl
+    have h2 := ihr hr
+    rw [← heq] at h2
+    cases c with
+    | red => simp only [bh, size]; omega
+    | black => simp only [bh, size, Nat.pow_succ]; omega
+```
+
+**Aussage:** Ein Baum mit `HBal` und Schwarzhöhe b hat mindestens 2ᵇ − 1 Knoten.
+
+**Schlüsselbeobachtung:** size(t) + 1 = (size(l) + 1) + (size(r) + 1), denn das „+1“ des Wurzelknotens wird genau durch das „+1“ der Aufzählung verbraucht.
+
+Sei c die gemeinsame Schwarzhöhe von l und r (`heq : bh l = bh r`). Die Induktionsannahmen lauten 2ᶜ ≤ size(l)+1 und 2ᶜ ≤ size(r)+1.
+
+| Fall | Rechnung |
+|---|---|
+| Blatt | 2⁰ = 1 ≤ 0 + 1 |
+| Schwarzer Knoten | b = c+1, und n+1 = (size l + 1) + (size r + 1) ≥ 2ᶜ + 2ᶜ = 2ᶜ⁺¹ = 2ᵇ |
+| Roter Knoten | b = c, und n+1 ≥ 2ᶜ + 2ᶜ ≥ 2ᵇ |
+
+Der Rest ist lineare Arithmetik, die `omega` erledigt (2ᶜ wird dabei als Unbekannte behandelt).
+
+#### Lemma B (Höchsthöhe), Zeilen 428–446
+
+```lean
+theorem height_le (t : Tree α) (hh : HBal t) (hn : NoRR t) :
+    height t ≤ 2 * bh t + 1 ∧ (isBlack t = true → height t ≤ 2 * bh t) := by
+  induction t with
+  | leaf => simp [height, bh, isBlack]
+  | node c l v r ihl ihr =>
+    obtain ⟨hbl, hbr, heq⟩ := hh
+    cases c with
+    | red =>
+      obtain ⟨hlb, hrb, hnl, hnr⟩ := hn
+      have h1 := (ihl hbl hnl).2 hlb
+      have h2 := (ihr hbr hnr).2 hrb
+      simp only [height, bh, isBlack]
+      refine ⟨by omega, by simp⟩
+    | black =>
+      obtain ⟨hnl, hnr⟩ := hn
+      have h1 := (ihl hbl hnl).1
+      have h2 := (ihr hbr hnr).1
+      simp only [height, bh, isBlack]
+      refine ⟨by omega, fun _ => by omega⟩
+```
+
+**Aussage:** Ist `HBal` und `NoRR` erfüllt, gilt height ≤ 2b+1, und bei schwarzer Wurzel sogar height ≤ 2b.
+
+**Warum zwei Aussagen auf einmal?** Ein roter Knoten hat nur schwarze Kinder (`NoRR`). Für ihn braucht man deshalb von den Kindern die starke Aussage „schwarze Wurzel ⇒ ≤ 2b“. Ein schwarzer Knoten hat beliebige Kinder und kommt mit der schwächeren Aussage aus. Beweist man nur eine der beiden, trägt die Induktion nicht.
+
+| Fall | Rechnung |
+|---|---|
+| Blatt | 0 ≤ 0 |
+| Roter Knoten | b = bh l = bh r. Die Kinder sind schwarz, haben also nach Induktionsannahme Höhe ≤ 2b. Damit gilt height(t) ≤ 2b+1. Die zweite Aussage ist leer, weil die Wurzel nicht schwarz ist. |
+| Schwarzer Knoten | Die Kinder haben Schwarzhöhe b−1 und nach Induktionsannahme Höhe ≤ 2(b−1)+1. Damit gilt height(t) ≤ [2(b−1)+1] + 1 = 2b. Das erste „+1“ stammt aus der Induktionsannahme, das zweite vom Wurzelknoten. |
+
+**Anschauung:** Auf jedem Pfad steht zwischen zwei roten Knoten mindestens ein schwarzer. Der Pfad kann also im Höchstfall zwischen jedem Paar schwarzer Knoten einen roten haben („S, R, S, R, …“).
+
+#### Satz C (Hauptsatz), Zeilen 449–454
+
+```lean
+theorem height_le_log (t : Tree α) (h : IsRB t) :
+    height t ≤ 2 * Nat.log2 (size t + 1) := by
+  have h1 := (height_le t h.hbal h.noRR).2 h.root_black
+  have h2 := size_ge t h.hbal
+  have h3 : bh t ≤ Nat.log2 (size t + 1) := (Nat.le_log2 (by omega)).mpr h2
+  omega
+```
+
+1. Die Wurzel ist schwarz, also gilt nach Lemma B: height ≤ 2b (`h1`).
+2. Lemma A liefert 2ᵇ ≤ n+1 (`h2`). Nach 3.3 folgt b ≤ ⌊log₂(n+1)⌋ (`h3`).
+3. Einsetzen ergibt height ≤ 2b ≤ 2·⌊log₂(n+1)⌋. ∎
+
+**Beispiele.**
+
+| n | untere Schranke ⌈log₂(n+1)⌉ | obere Schranke 2·⌊log₂(n+1)⌋ |
+|---|---|---|
+| 7 | 3 | 6 |
+| 100.000 | 17 | 32 |
+| 1.000.000 | 20 | 38 |
+
+Für `List.range 100000` ergibt `#eval` die Höhe 22 (Zeile 483), also mitten im erlaubten Bereich 17 bis 32. Der Kommentar in Zeile 483 nennt „≈ 33“. Mit der abgerundeten `Nat.log2` lautet die bewiesene Schranke 32.
+
+**Zusammenhang der Invarianten:** Der kürzeste Pfad hat mindestens b Knoten (alle schwarzen), der längste höchstens 2b (schwarz und rot im Wechsel). Kein Pfad ist also mehr als doppelt so lang wie ein anderer.
+
+### 6.2 Teil 2: `insert` erhält die Invarianten
+
+Satz C hilft nur, wenn jeder per `insert` gebaute Baum `IsRB` erfüllt. Das ist die eigentliche Beweisarbeit.
+
+#### Idee
+
+`ins` fügt den neuen Wert als **roten** Knoten ein. Das ändert keine Schwarzhöhe, denn Rot zählt nicht. Verletzt werden kann nur `NoRR` (rot unter rot). `balance` repariert das auf dem Rückweg.
+
+#### Hilfslemmata zu `balance`
+
+| Lemma (Zeilen) | Aussage | Warum es stimmt |
+|---|---|---|
+| `toList_balance` (108–111) | Die Inorder-Liste bleibt gleich | `balance` hängt nur Teilbäume um |
+| `bh_balance` (286–289) | Die Schwarzhöhe `bh` bleibt gleich | `bh` zählt nur den linken Pfad. Vorher führt dieser von der schwarzen Wurzel über höchstens rote Knoten zu `a`, also `bh a + 1`. Nachher ist die Wurzel rot, und ihr linkes Kind `node black a x b` zählt ebenfalls `bh a + 1`. Gleichheit der vier Teilbäume wird hier noch nicht gebraucht. |
+| `hbal_balance` (291–294) | `HBal` bleibt erhalten | In allen vier Fällen haben a, b, c, d dieselbe Schwarzhöhe k (folgt aus `HBal` der Eingabe). Der neue Knoten ist rot mit zwei schwarzen Kindern, die beide Schwarzhöhe k+1 haben. |
+| `balance_red` (324–326) | Unter einem roten Knoten tut `balance` nichts | Die vier Muster verlangen alle eine schwarze Wurzel |
+| `noRR_of_near` (297–311) | Ein `Near`-Baum, der nicht die Rot-Rot-Form hat, ist `NoRR` | Bei schwarzer Wurzel fallen `Near` und `NoRR` zusammen. Bei roter Wurzel verbieten die beiden Rot-Rot-Formen genau die roten Kinder. |
+| `noRR_balance_black` (313–322) | Ist ein Kind `NoRR` und das andere `Near`, so ist `balance black l v r` ein `NoRR`-Baum | Greift ein Muster, hat der neue rote Knoten zwei schwarze Kinder. Greift keines, folgt `NoRR` aus `noRR_of_near`. |
+
+```lean
+theorem noRR_balance_black (l : Tree α) (v : α) (r : Tree α)
+    (h : (NoRR l ∧ Near r) ∨ (Near l ∧ NoRR r)) : NoRR (balance black l v r)
+```
+
+#### Hauptlemma `ins_inv` (Zeilen 346–383)
+
+```lean
+theorem ins_inv (x : α) (t : Tree α) (hh : HBal t) (hn : NoRR t) :
+    (isBlack t = true → NoRR (ins x t)) ∧ Near (ins x t) ∧
+    HBal (ins x t) ∧ bh (ins x t) = bh t
+```
+
+Für einen gültigen Baum `t` (`HBal`, `NoRR`) gilt:
+
+- `ins x t` ist `Near`,
+- ist die Wurzel von `t` schwarz, ist `ins x t` sogar `NoRR`,
+- `HBal` bleibt erhalten, und `bh (ins x t) = bh t`.
+
+Der Beweis läuft per Induktion über `t`:
+
+| Fall | Argument |
+|---|---|
+| Blatt | `ins` liefert einen roten Knoten mit zwei Blättern: `Near`, `HBal`, Schwarzhöhe 0 wie vorher |
+| Roter Knoten | Seine Kinder sind schwarz (`hlb`, `hrb`), also liefert `ins` dort nach Induktionsannahme `NoRR`-Bäume (`l1`, `r1`). Der Knoten ist höchstens an der Wurzel Rot-Rot, also `Near`. `balance` tut hier nichts (`balance_red`). |
+| Schwarzer Knoten | Ein Kind wird verändert und ist danach `Near` (`ihl2` bzw. `ihr2`), das andere bleibt `NoRR` (`hnr` bzw. `hnl`). Genau das ist die Voraussetzung von `noRR_balance_black`. Der Knoten ist danach `NoRR`, und `HBal` sowie `bh` folgen aus `hbal_balance` und `bh_balance`. |
+| Element vorhanden | Der Baum bleibt unverändert |
+
+Das Ergebnis: Ein Rot-Rot-Konflikt wandert höchstens **eine Ebene** nach oben. Sobald er auf einen schwarzen Vater trifft, wird er beseitigt.
+
+#### Zusammensetzen (Zeilen 333–341, 386–396)
+
+```lean
+theorem blacken_isRB (t : Tree α) (hn : Near t) (hh : HBal t) : IsRB (blacken t) := by
+  ...
+
+theorem isRB_insert (x : α) (t : Tree α) (h : IsRB t) : IsRB (insert x t) := by
+  have ⟨_, hnear, hhbal, _⟩ := ins_inv x t h.hbal h.noRR
+  exact blacken_isRB _ hnear hhbal
+
+theorem isRB_ofList (xs : List α) : IsRB (ofList xs) := by
+  unfold ofList
+  suffices ∀ t : Tree α, IsRB t → IsRB (xs.foldl (fun t x => insert x t) t) from
+    this empty isRB_empty
+  induction xs with
+  | nil => intro t h; exact h
+  | cons x xs ih => intro t h; exact ih _ (isRB_insert x t h)
+```
+
+- `blacken_isRB`: Ein `Near`-Baum mit `HBal` wird nach dem Schwärzen der Wurzel zu einem `IsRB`-Baum. Die Wurzel ist schwarz. Die Kinder sind `NoRR`, das ist die Definition von `Near`. `HBal` hängt nicht von der Farbe ab.
+- `isRB_insert`: `ins_inv` liefert `Near` und `HBal`, `blacken_isRB` den Rest.
+- `isRB_ofList`: Induktion über die Eingabeliste. Der leere Baum ist gültig (`isRB_empty`, Zeile 341), und jedes `insert` führt von einem gültigen Baum zu einem gültigen Baum. Dasselbe Argument gilt für jede beliebige Folge von `insert`-Aufrufen.
+
+Zusammen mit Satz C folgt `height_ofList` (Zeilen 464–466): Jeder per `ofList` oder `insert` gebaute Baum hat Höhe ≤ 2·⌊log₂(n+1)⌋. Das ist die Bedeutung von „immer logarithmische Höhe“ in der Aufgabenstellung.
+
+### 6.3 Teil 3: Ordnung und Inhalt
+
+Dieser Teil ist von den Farben unabhängig.
+
+**`mem_ins`** (Zeilen 141–163): `z ∈ (ins x t).toList ↔ z = x ∨ z ∈ t.toList`. Das Einfügen fügt also genau x hinzu und verliert nichts. Der Beweis läuft per Induktion über `t`:
+
+| Fall | Argument |
+|---|---|
+| Blatt | `ins` liefert einen einzelnen Knoten mit x |
+| x < y | x wird links eingefügt, danach folgt `balance`. Nach `toList_balance` ändert sich der Inhalt nicht, und die Induktionsannahme für `l` genügt. |
+| y < x | wie oben, auf der rechten Seite |
+| weder noch | Die Trichotomie liefert x = y. Dann ist x schon im Baum, und `ins` gibt ihn unverändert zurück. |
+
+**`sorted_ins`** (Zeilen 166–188): Ist `t` sortiert, dann auch `ins x t`. Mit `sorted_node` und `mem_ins` folgt: Für x < y sind alle Elemente von `ins x l` kleiner als y, denn sie sind entweder x (und x < y) oder alte Elemente von `l`. Für y < x gilt dasselbe rechts.
+
+**`sorted_insert`** (190–191) und **`mem_insert`** (194–196) übertragen beides auf `insert`, denn `blacken` ändert die Inorder-Liste nicht (`toList_blacken`).
+
+**`member_iff`** (Zeilen 199–233): Für sortierte Bäume gilt `member x t = true ↔ x ∈ t.toList`. Im Fall x < y sucht `member` links. Die Richtung „∈ ⇒ gefunden“ braucht, dass x weder gleich y (Irreflexivität) noch rechts von y liegen kann (Transitivität würde y < y ergeben). Im Fall y < x gilt es spiegelbildlich.
+
+Zusammen sagen diese Sätze: Das Ergebnis von `insert` ist sortiert und enthält genau die alten Elemente plus x. Da eine streng aufsteigende Liste durch ihre Elementmenge eindeutig bestimmt ist, bleibt kein Spielraum für eine falsche Implementierung. Weitere Folgerungen: `sorted_ofList` (Zeilen 398–404) und `nodup_of_sorted` (Zeilen 469–470, ein sortierter Baum enthält keine Duplikate).
+
+### 6.4 Wie die Sätze zusammenhängen
+
+```
+Teil 3 (Ordnung)                          Teil 2 (Struktur)                    Teil 1 (Höhe)
+
+StrictOrder                               bh_balance                           size_ge  (2^b ≤ n+1)
+   │                                      hbal_balance                         height_le (h ≤ 2b)
+   ├─ sorted_node                         noRR_of_near                               │
+   │     │                                      │                                    │
+toList_balance ─ mem_ins                  noRR_balance_black                          │
+   │       │                                    │                                    │
+   └─ sorted_ins ─ sorted_insert          ins_inv ─ isRB_insert ─ isRB_ofList        │
+   └─ member_iff                                       │                              │
+                                                       └──────── height_le_log ──────┘
+                                                                       │
+                                                         height_insert, height_ofList
+```
+
+---
+
+## 7. Hinweise und Grenzen
+
+- **Höhenzählung:** `height` zählt Knoten (ein einzelner Knoten hat Höhe 1). Zählt man in Kanten, ist die Höhe um 1 kleiner. Die untere Schranke lautet in Knoten log₂(n+1), in Kanten log₂(n+1) − 1.
+- **„Immer“ gilt für Bäume, die über `empty` und `insert` entstehen** (`isRB_insert`, `isRB_ofList`). Der Typ `Tree` erzwingt die Invarianten nicht, man könnte mit `node` von Hand einen unbalancierten Baum bauen (extrinsischer Ansatz). Die Höhenschranke gilt für jeden Baum mit `IsRB`.
+- **Untere Schranke nicht formalisiert:** In Lean ist nur die obere Schranke bewiesen. Die untere (2.2) ist das klassische Zählargument und gilt für jeden Binärbaum.
+- **Laufzeit:** Bewiesen ist die Höhe. Dass `insert` und `member` O(log n) Schritte brauchen, folgt daraus informell, nicht als formales Laufzeitmodell.
+- **Nicht enthalten:** `delete`. Okasaki behandelt Löschen nicht, und die Aufgabe verlangt es nicht.
+- **Mögliche Erweiterungen:** intrinsische Typisierung (Schwarzhöhe im Typ), Vergleichszähler für ein Laufzeitmodell, Mathlib-`LinearOrder` statt `StrictOrder`.
+
+---
+
+## 8. Lean-Taktiken im Kurzglossar
+
+Wer die Beweise im Code mitlesen möchte, findet hier die wichtigsten Befehle.
+
+| Befehl | Bedeutung |
+|---|---|
+| `induction t with` | Induktion über den Baum, ein Zweig pro Konstruktor (`leaf`, `node`) |
+| `cases c with` | Fallunterscheidung (z. B. rot/schwarz), ohne Induktionsannahme |
+| `unfold f` | ersetzt `f` durch seine Definition |
+| `split` | Fallunterscheidung über ein `if` oder `match` in der Definition |
+| `simp`, `simp_all` | vereinfacht das Ziel bzw. alle Annahmen mit Rechenregeln |
+| `omega` | löst lineare Ungleichungen über `Nat` automatisch |
+| `rw [h]` | ersetzt im Ziel die linke durch die rechte Seite von `h` |
+| `obtain ⟨a, b⟩ := h` | zerlegt eine Annahme `A ∧ B` in ihre Teile |
+| `exact t` | schließt das Ziel mit dem Beweis `t` |
+| `have h := …` | fügt einen Zwischenschritt hinzu |
+| `refine ⟨_, _⟩` | zerlegt ein `∧`-Ziel in zwei Teilziele |
+
+---
+
+## 9. Literatur
+
+- Chris Okasaki: *Red-Black Trees in a Functional Setting*, Journal of Functional Programming 9(4), 1999.
+- Andrew W. Appel: *Efficient Verified Red-Black Trees*, 2011 (Vorbild für die Aufteilung in `NoRR`, `HBal` und „beinahe gültige“ Bäume).
+- *Theorem Proving in Lean 4* und *Functional Programming in Lean*, <https://lean-lang.org>.
